@@ -22,6 +22,14 @@ interface Down {
   t: number;
 }
 
+const PAN_KEYS = ['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's'];
+const ARROW_CODES: Record<string, string> = {
+  ArrowLeft: 'arrowleft', ArrowRight: 'arrowright', ArrowUp: 'arrowup', ArrowDown: 'arrowdown',
+  Left: 'arrowleft', Right: 'arrowright', Up: 'arrowup', Down: 'arrowdown',
+};
+/** Inputs where arrow keys and letters belong to the text box, not the camera. */
+const TEXT_INPUTS = new Set(['text', 'search', 'email', 'password', 'number', 'url', 'tel']);
+
 export class Input {
   private keys = new Set<string>();
   private pointers = new Map<number, { x: number; y: number }>();
@@ -387,6 +395,16 @@ export class Input {
     this.hud.refresh();
   }
 
+  /** One camera step for a single key press (a quarter of the view). */
+  private nudge(k: string): void {
+    const step = this.r.dist * 0.25;
+    if (k === 'arrowleft' || k === 'a') this.r.target.x -= step;
+    else if (k === 'arrowright' || k === 'd') this.r.target.x += step;
+    else if (k === 'arrowup' || k === 'w') this.r.target.z -= step;
+    else if (k === 'arrowdown' || k === 's') this.r.target.z += step;
+    this.r.updateCamera();
+  }
+
   selectCastle(): void {
     const g = this.g;
     const c = g.state.byId.get(g.myPlayer?.castleId ?? 0);
@@ -397,17 +415,26 @@ export class Input {
   }
 
   private onKey(e: KeyboardEvent, down: boolean): void {
-    if ((e.target as HTMLElement)?.tagName === 'INPUT') return;
-    const k = e.key.toLowerCase();
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'TEXTAREA' || t.isContentEditable || (t.tagName === 'INPUT' && TEXT_INPUTS.has((t as HTMLInputElement).type)))) return;
+    // Arrow keys by physical key first: some browsers, keyboard layouts and remote
+    // desktops report odd `key` names ("Left", "Right"...) but the code is stable.
+    const arrow = ARROW_CODES[e.code] ?? ARROW_CODES[e.key];
+    const k = arrow ?? e.key.toLowerCase();
     if (!down) {
       this.keys.delete(k);
+      if (arrow) e.preventDefault();
       return;
     }
-    if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', 'a', 'd', 'w', 's'].includes(k) && !e.ctrlKey) {
+    if (PAN_KEYS.includes(k) && !e.ctrlKey && !e.metaKey && !e.altKey) {
       // letters double as hotkeys only when the HUD claims them
       if (k.length === 1 && this.hud.hotkey(k)) return;
+      if (arrow) e.preventDefault();
+      // A quick tap can start and end between two frames (common on slower
+      // laptops and Chromebooks), so update() would never see it held: always
+      // move the camera a step on the first press, then keep panning while held.
+      if (!e.repeat && !this.keys.has(k)) this.nudge(k);
       this.keys.add(k);
-      if (k.startsWith('arrow')) e.preventDefault();
       return;
     }
     const g = this.g;
